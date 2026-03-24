@@ -1,0 +1,95 @@
+import { NextResponse } from 'next/server';
+import db from '../../../lib/db';
+import crypto from 'crypto';
+
+export async function POST(req) {
+  try {
+    const { url } = await req.json();
+
+    if (!url) {
+      return NextResponse.json({ error: 'URL is required' }, { status: 400 });
+    }
+
+    let urlObj;
+    try {
+        urlObj = new URL(url.startsWith('http') ? url : `https://${url}`);
+    } catch (e) {
+        return NextResponse.json({ error: 'Invalid URL format' }, { status: 400 });
+    }
+
+    // Basic heuristic engine
+    let score = 100;
+    const riskFactors = [];
+    
+    // Check HTTPS
+    if (urlObj.protocol !== 'https:') {
+      score -= 30;
+      riskFactors.push({ factor: 'No HTTPS', description: 'The website does not use a secure connection.', severity: 'high' });
+    }
+
+    // Check suspicious keywords
+    const suspiciousKeywords = ['login', 'secure', 'bank', 'update', 'verify', 'account', 'free', 'win'];
+    const hasSuspiciousKeyword = suspiciousKeywords.some(keyword => urlObj.hostname.includes(keyword) || urlObj.pathname.includes(keyword));
+    if (hasSuspiciousKeyword) {
+      score -= 20;
+      riskFactors.push({ factor: 'Suspicious Keywords', description: 'The URL contains words commonly used in phishing attacks.', severity: 'medium' });
+    }
+
+    // Check domain length and hyphens
+    if (urlObj.hostname.length > 30) {
+      score -= 10;
+      riskFactors.push({ factor: 'Long Domain Name', description: 'Unusually long domain names can be a sign of a scam.', severity: 'low' });
+    }
+    if ((urlObj.hostname.match(/-/g) || []).length > 2) {
+      score -= 15;
+      riskFactors.push({ factor: 'Multiple Hyphens', description: 'Multiple hyphens in a domain name are often used by fake sites.', severity: 'medium' });
+    }
+
+    // Simulate external API (Google Safe Browsing / VirusTotal)
+    const isMockMalicious = urlObj.hostname.includes('evil') || urlObj.hostname.includes('scam') || urlObj.hostname.includes('fake');
+    if (isMockMalicious) {
+      score -= 50;
+      riskFactors.push({ factor: 'Blacklisted', description: 'This domain is flagged as malicious by external reputation engines.', severity: 'critical' });
+    }
+
+    // Simulated Domain Age check
+    if (Math.random() > 0.7 && !isMockMalicious) {
+      score -= 20;
+      riskFactors.push({ factor: 'Recently Registered', description: 'The domain was registered recently, which is common for scam sites.', severity: 'medium' });
+    }
+
+    // Clamp score
+    score = Math.max(0, Math.min(100, score));
+
+    let status = 'Safe';
+    if (score < 40) status = 'Scam';
+    else if (score < 70) status = 'Suspicious';
+
+    const id = crypto.randomUUID();
+    const result = {
+      id,
+      url,
+      score,
+      status,
+      riskFactors
+    };
+
+    // Save to database
+    db.prepare(`
+      INSERT INTO scans (id, url, score, status, riskFactors) 
+      VALUES (@id, @url, @score, @status, @riskFactors)
+    `).run({
+      id,
+      url,
+      score,
+      status,
+      riskFactors: JSON.stringify(riskFactors)
+    });
+
+    return NextResponse.json(result);
+
+  } catch (error) {
+    console.error("Analysis Error:", error);
+    return NextResponse.json({ error: 'Failed to analyze URL. ' + error.message }, { status: 500 });
+  }
+}
