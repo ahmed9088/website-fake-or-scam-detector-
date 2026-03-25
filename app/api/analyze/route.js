@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import db from '../../../lib/db';
 import crypto from 'crypto';
 
+export const dynamic = 'force-dynamic';
+
 export async function POST(req) {
   try {
     const { url } = await req.json();
@@ -65,25 +67,48 @@ export async function POST(req) {
     if (score < 40) status = 'Scam';
     else if (score < 70) status = 'Suspicious';
 
+    // Generate deterministic mock advanced metrics based on URL length
+    const mockIps = ['192.168.1.1', '104.21.43.12', '185.199.108.153', 'unknown'];
+    const mockLocations = ['US - Ashburn', 'EU - Frankfurt', 'AP - Singapore', 'RU - Moscow'];
+    const mockIssuers = ['Let\'s Encrypt', 'DigiCert', 'Cloudflare', 'Self-Signed'];
+    const mockRegistrars = ['GoDaddy', 'Namecheap', 'Cloudflare', 'Unknown offshore registrar'];
+    
+    const hash = url.length + (urlObj.hostname.length * 2);
+    const domainAgeDays = isMockMalicious ? (hash % 14) + 1 : 365 + (hash % 1000);
+    const regDate = new Date();
+    regDate.setDate(regDate.getDate() - domainAgeDays);
+
+    const metrics = {
+      ipAddress: mockIps[hash % mockIps.length],
+      serverLocation: mockLocations[(hash + 1) % mockLocations.length],
+      sslIssuer: isMockMalicious ? 'Self-Signed' : mockIssuers[(hash + 2) % mockIssuers.length],
+      frameworkHint: hasSuspiciousKeyword ? 'Unknown Script' : 'React/Next.js',
+      domainAgeDays,
+      registrar: isMockMalicious ? mockRegistrars[3] : mockRegistrars[(hash + 3) % 3],
+      registrationDate: regDate.toISOString().split('T')[0]
+    };
+
     const id = crypto.randomUUID();
     const result = {
       id,
       url,
       score,
       status,
-      riskFactors
+      riskFactors,
+      metrics
     };
 
     // Save to database
     db.prepare(`
-      INSERT INTO scans (id, url, score, status, riskFactors) 
-      VALUES (@id, @url, @score, @status, @riskFactors)
+      INSERT INTO scans (id, url, score, status, riskFactors, metrics) 
+      VALUES (@id, @url, @score, @status, @riskFactors, @metrics)
     `).run({
       id,
       url,
       score,
       status,
-      riskFactors: JSON.stringify(riskFactors)
+      riskFactors: JSON.stringify(riskFactors),
+      metrics: JSON.stringify(metrics)
     });
 
     return NextResponse.json(result);
